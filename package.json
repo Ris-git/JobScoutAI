@@ -1,0 +1,22 @@
+{
+  "name": "jobscout-personal-mvp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "start": "node src/server/index.js",
+    "dev": "node --watch src/server/index.js",
+    "lint": "oxlint .",
+    "verify": "node scripts/verify.mjs"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^5.12.1",
+    "pdf-parse": "^2.4.5"
+  },
+  "devDependencies": {
+    "@cloudflare/oxlint-config": "^0.2.0",
+    "oxlint": "^1.97.0",
+    "tsrs": "^7.1.0-beta.tsrs2"
+  }
+}
