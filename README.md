@@ -23,7 +23,7 @@ JOBSCOUT_SYNC_ON_START=false yarn start
 - Extract text from PDF, TXT, or Markdown CVs up to 8 MB. Review the text before saving; CV keywords provide secondary matching evidence.
 - Search Remote First Jobs and We Work Remotely RSS feeds. Remotive and Remote OK adapters are available but off by default.
 - Add public Greenhouse, Lever, or Ashby employer boards by board slug.
-- Add any job by URL, including YC Work at a Startup listings.
+- Add any job by URL, including YC Work at a Startup and Wellfound listings.
 - Deduplicate by posting URL, preserve source attribution, and show per-source errors.
 - Review explainable fit signals; search, filter, save, dismiss, and track applications.
 - Create an editable message starter and open the original posting to apply manually.
@@ -37,7 +37,7 @@ Matching is a transparent keyword and rules heuristic, not an AI model or a prob
 | Remote First Jobs, We Work Remotely | Public RSS feeds |
 | Remotive, Remote OK | Public API adapters; disabled by default |
 | Greenhouse, Lever, Ashby | Public APIs configured per employer |
-| YC Work at a Startup | Add a listing URL manually; no YC feed/API connector is configured |
+| YC Work at a Startup, Wellfound | Add a listing URL manually; no official feed/API connector is configured |
 
 JobScout does not log into job boards, use undocumented endpoints, or submit applications. Gmail/WhatsApp digests and AI-generated application materials are not implemented.
 

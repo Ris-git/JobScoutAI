@@ -57,7 +57,9 @@ function getVisibleJobs() {
     if (currentView === "discover" && ["dismissed", "applied"].includes(job.status)) {return false;}
     if (currentView === "saved" && job.status !== "saved") {return false;}
     if (currentView === "applied" && job.status !== "applied") {return false;}
-    if (fit !== "all" && (state.matches[job.id]?.band || "possible") !== fit) {return false;}
+    const band = state.matches[job.id]?.band || "possible";
+    if (fit === "relevant" && band === "low") {return false;}
+    if (fit !== "all" && fit !== "relevant" && band !== fit) {return false;}
     const text = [job.title, job.company, job.location, job.description, ...(job.tags || [])].join(" ").toLowerCase();
     return !query || text.includes(query);
   });
@@ -96,13 +98,15 @@ function renderSources() {
 }
 
 function render() {
-  const visible = getVisibleJobs();
+  const bandOrder = { strong: 0, possible: 1, low: 2 };
+  const visible = getVisibleJobs().sort((a, b) => (bandOrder[state.matches[a.id]?.band] ?? 1) - (bandOrder[state.matches[b.id]?.band] ?? 1) || (b.postedAt || b.firstSeenAt || "").localeCompare(a.postedAt || a.firstSeenAt || ""));
+  const relevantNewCount = state.jobs.filter((job) => job.status === "new" && state.matches[job.id]?.band !== "low").length;
   $("#job-list").innerHTML = visible.map(renderJob).join("");
   $("#empty-state").classList.toggle("hidden", visible.length > 0);
   $("#heading-count").textContent = String(visible.length);
   $("#result-count").textContent = `Showing ${visible.length} ${visible.length === 1 ? "opportunity" : "opportunities"}`;
-  $("#new-count").textContent = String(state.jobs.filter((job) => job.status === "new").length);
-  $("#stat-new").innerHTML = `${state.jobs.filter((job) => job.status === "new").length} <span>to review</span>`;
+  $("#new-count").textContent = String(relevantNewCount);
+  $("#stat-new").innerHTML = `${relevantNewCount} <span>to review</span>`;
   $("#stat-fits").innerHTML = `${state.jobs.filter((job) => state.matches[job.id]?.band === "strong" && job.status !== "dismissed").length} <span>to review</span>`;
   $("#stat-focus").textContent = state.profile.level || "Early career";
   $("#stat-location").textContent = [state.profile.location, state.profile.workMode].filter(Boolean).join(" · ") || "Set location preferences";
@@ -158,10 +162,12 @@ $("#run-search").addEventListener("click", async () => {
   button.disabled = true;
   button.querySelector("span").textContent = "Searching…";
   try {
+    // The server reads the persisted CV and preferences; never send CV text back through the browser request.
     const result = await api("/api/sync", { method: "POST", body: "{}" });
     await refresh();
     const errors = result.sources.filter((source) => source.error).length;
-    toast(`${result.newCount} new listing${result.newCount === 1 ? "" : "s"}${errors ? ` · ${errors} source issue${errors === 1 ? "" : "s"}` : ""}`);
+    const filtered = result.profileFilteredCount || 0;
+    toast(`${result.relevantCount || 0} profile matches${result.newCount ? ` · ${result.newCount} new` : ""}${filtered ? ` · filtered ${filtered} low-fit listing${filtered === 1 ? "" : "s"}` : ""}${errors ? ` · ${errors} source issue${errors === 1 ? "" : "s"}` : ""}`);
   } catch (error) { toast(error.message); }
   finally { button.disabled = false; button.querySelector("span").textContent = "Run search"; }
 });

@@ -1,11 +1,46 @@
 import { createHash } from "node:crypto";
 import { XMLParser } from "fast-xml-parser";
+import { matchJob } from "./matching.js";
 import { readStore, updateStore } from "./store.js";
 
 const MAX_FEED_BYTES = 8 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 20_000;
 const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "@_", textNodeName: "#text", removeNSPrefix: true });
 let activeSync = null;
+
+function roleQueries(profile) {
+  const terms = [...(profile.roles || []), ...(profile.skills || [])];
+  const cvText = String(profile.cvText || "").toLowerCase();
+  // CV terms only supplement explicit interests when those terms appear in the user's stated target roles.
+  // This avoids turning incidental CV vocabulary into unintended search intent.
+  for (const role of profile.roles || []) {
+    for (const token of String(role).toLowerCase().split(/[^a-z0-9+#.]+/)) {
+      if (token.length <= 2) {continue;}
+      if (cvText.includes(token) && !terms.some((term) => term.toLowerCase() === token)) {terms.push(token);}
+    }
+  }
+  const unique = new Set();
+  for (const term of terms) {
+    const clean = String(term).trim();
+    if (clean) {unique.add(clean);}
+    if (unique.size === 8) {break;}
+  }
+  return [...unique];
+}
+
+function withProfileQuery(source, profile) {
+  if (source.id !== "remotive") {return source;}
+  const queries = roleQueries(profile);
+  if (!queries.length) {return source;}
+  const url = new URL(source.url);
+  url.searchParams.delete("search");
+  url.searchParams.set("search", queries.join(" "));
+  return { ...source, url: url.toString() };
+}
+
+function profileScore(job, profile) {
+  return ({ strong: 2, possible: 1, low: 0 })[matchJob(job, profile).band] ?? 0;
+}
 
 function asText(value) {
   if (typeof value === "string" || typeof value === "number") {return String(value);}
@@ -181,7 +216,7 @@ async function runSync() {
   const activeSources = snapshot.sources.filter((source) => source.enabled);
   const activeBoards = snapshot.boards.filter((board) => board.enabled);
   const tasks = [
-    ...activeSources.map((source) => ({ id: source.id, label: source.name, run: () => fetchSource(source) })),
+    ...activeSources.map((source) => ({ id: source.id, label: source.name, run: () => fetchSource(withProfileQuery(source, snapshot.profile)) })),
     ...activeBoards.map((board) => ({ id: "board-" + board.id, label: board.company, run: () => fetchBoard(board) })),
   ];
   const outcomes = await Promise.all(tasks.map(async (task) => {
@@ -193,11 +228,22 @@ async function runSync() {
   }));
   const syncedAt = new Date().toISOString();
   let addedCount = 0;
+  let profileFilteredCount = 0;
 
   await updateStore((store) => {
     const jobsById = new Map(store.jobs.map((job) => [job.id, job]));
     for (const outcome of outcomes) {
       for (const incoming of outcome.jobs) {
+        const match = matchJob(incoming, snapshot.profile);
+        if (match.band === "low") {
+          profileFilteredCount += 1;
+          continue;
+        }
+        incoming.matchBand = match.band;
+        incoming.matchReasons = match.reasons;
+        incoming.matchGaps = match.gaps;
+        incoming.profileOverlaps = match.profileOverlaps;
+        incoming.cvOverlaps = match.cvOverlaps;
         const existing = jobsById.get(incoming.id);
         if (existing) {
           existing.title = incoming.title;
@@ -211,6 +257,11 @@ async function runSync() {
           existing.attribution = incoming.attribution;
           existing.attributionUrl = incoming.attributionUrl;
           existing.tags = incoming.tags;
+          existing.matchBand = incoming.matchBand;
+          existing.matchReasons = incoming.matchReasons;
+          existing.matchGaps = incoming.matchGaps;
+          existing.profileOverlaps = incoming.profileOverlaps;
+          existing.cvOverlaps = incoming.cvOverlaps;
         } else {
           incoming.firstSeenAt = syncedAt;
           incoming.lastSeenAt = syncedAt;
@@ -226,14 +277,22 @@ async function runSync() {
         configured.lastResultCount = outcome.jobs.length;
       }
     }
-    store.jobs = [...jobsById.values()].sort((a, b) => (b.postedAt || b.firstSeenAt).localeCompare(a.postedAt || a.firstSeenAt));
+    store.jobs = [...jobsById.values()].filter((job) => job.status !== "new" || matchJob(job, snapshot.profile).band !== "low");
+    store.jobs.sort((a, b) => profileScore(b, snapshot.profile) - profileScore(a, snapshot.profile) || (b.postedAt || b.firstSeenAt).localeCompare(a.postedAt || a.firstSeenAt));
     store.lastSyncAt = syncedAt;
     store.runs = [{ at: syncedAt, sources: outcomes.map(({ id, name, jobs, error }) => ({ id, name, found: jobs.length, error })) }, ...store.runs].slice(0, 30);
+    store.jobs.sort((a, b) => {
+      const fitDifference = profileScore(b, snapshot.profile) - profileScore(a, snapshot.profile);
+      if (fitDifference) {return fitDifference;}
+      return (b.postedAt || b.firstSeenAt).localeCompare(a.postedAt || a.firstSeenAt);
+    });
   });
 
   return {
     syncedAt,
     newCount: addedCount,
+    relevantCount: outcomes.reduce((count, outcome) => count + outcome.jobs.filter((job) => matchJob(job, snapshot.profile).band !== "low").length, 0),
+    profileFilteredCount,
     sources: outcomes.map(({ id, name, jobs, error }) => ({ id, name, found: jobs.length, error })),
   };
 }
