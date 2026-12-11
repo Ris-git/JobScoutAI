@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>JobScout Autofill</title><link rel="stylesheet" href="popup.css" /></head>
+  <body>
+    <header><span class="mark">J</span><div><strong>JobScout</strong><small>Private application helper</small></div><span id="connection-dot" class="dot"></span></header>
+    <main>
+      <section id="connect-view">
+        <h1>Connect your local profile</h1>
+        <p>Create the latest pairing key in JobScout → Profile & CV → Chrome autofill, then paste it here. Creating another key replaces the previous one.</p>
+        <label for="pairing-key">Pairing key</label><input id="pairing-key" type="password" placeholder="Paste key from JobScout" autocomplete="off" />
+        <button class="primary" id="connect">Connect</button><div class="status" id="connect-status" role="status"></div>
+      </section>
+      <section id="job-view" class="hidden">
+        <div class="section-label">CURRENT TAB</div><h1 id="job-title">Scan a job page</h1><p id="job-company" class="subtle"></p>
+        <button class="primary" id="scan">Check job fit</button>
+        <div class="match-card hidden" id="match-card"><div class="match-heading"><strong id="fit-band"></strong><span id="fit-score"></span></div><div id="fit-reasons" class="fit-reasons"></div></div>
+        <div class="status" id="scan-status" role="status"></div>
+        <button class="fill-button hidden" id="fill">Fill recognized fields</button>
+        <p class="review-note">Review every value yourself. JobScout never clicks submit, answers eligibility questions, or attaches a resume.</p>
+        <button class="link-button" id="disconnect">Disconnect this extension</button>
+      </section>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

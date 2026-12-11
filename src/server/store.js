@@ -57,12 +57,22 @@ function createInitialStore() {
       dealbreakers: ["Senior roles", "relocation required"],
       cvText: "",
       cvFileName: "",
+      autofill: {
+        fullName: "",
+        email: "",
+        phone: "",
+        city: "",
+        linkedin: "",
+        github: "",
+        portfolio: "",
+      },
     },
     jobs: [],
     sources: defaultSources,
     boards: [],
     lastSyncAt: null,
     runs: [],
+    extensionTokenHash: "",
   };
 }
 

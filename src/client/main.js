@@ -20,6 +20,12 @@ function displayCompany(job) {
   return decodeFeedText(job.title.match(/\bat\s+(.+)$/i)?.[1] || job.description.match(/(?:company|employer|entity)\s*:\s*([^;\n]+)/i)?.[1] || "Company not listed");
 }
 
+function displayTitle(job) {
+  const title = decodeFeedText(job.title);
+  const suffix = ` at ${displayCompany(job)}`;
+  return title.toLowerCase().endsWith(suffix.toLowerCase()) ? title.slice(0, -suffix.length).trimEnd() : title;
+}
+
 const relativeDate = (value) => {
   if (!value) {return "Date not listed";}
   const days = Math.floor((Date.now() - new Date(value).getTime()) / 86_400_000);
@@ -27,6 +33,10 @@ const relativeDate = (value) => {
 };
 let currentView = "discover";
 let toastTimer;
+let jobPreviewTimer;
+let jobPreviewRequest = 0;
+let lastRequestedJobUrl = "";
+let autoFilledJobFields = {};
 
 async function api(path, options = {}) {
   const headers = new Headers(options.headers || {});
@@ -76,24 +86,24 @@ function descriptionPreview(value, limit = 220) {
 function renderJob(job) {
   const match = state.matches[job.id] || { band: "possible", reasons: [], gaps: [] };
   const isSaved = job.status === "saved";
-  const evidence = match.overlaps?.length ? `<span class="fit-item">Matches ${escapeHtml(match.overlaps.slice(0, 3).join(" · "))}</span>` : "";
+  const evidence = match.overlaps?.length ? `<span class="fit-item">Matches: ${escapeHtml(match.overlaps.slice(0, 3).join(" · "))}</span>` : "";
   const signal = match.band === "strong" ? "Strong fit" : match.band === "low" ? "Low fit" : "Worth a look";
   const statusLabel = job.status === "applied" ? "Applied" : job.status === "dismissed" ? "Dismissed" : "";
   return `<article class="job-card" data-job="${escapeHtml(job.id)}">
-    <div class="company-mark">${escapeHtml(displayCompany(job).slice(0, 1).toUpperCase())}</div>
-    <div class="job-main"><div class="job-topline"><h3 class="job-title"><button class="job-title-button" data-action="details">${escapeHtml(job.title)}</button></h3><span class="source-tag">${escapeHtml(job.sourceName || "Job listing")}</span></div>
-      <div class="job-meta"><strong>${escapeHtml(displayCompany(job))}</strong><span>·</span><span>${escapeHtml(decodeFeedText(job.location))}</span><span>·</span><span>${escapeHtml(relativeDate(job.postedAt))}</span></div>
-      <p class="job-summary">${escapeHtml(descriptionPreview(job.description))}</p>
-      <div class="fit-row"><span class="fit-badge ${escapeHtml(match.band)}">${signal}</span>${evidence}<button class="fit-explain" data-action="details">Why this fit?</button></div>
+    <div class="company-mark" aria-hidden="true">${escapeHtml(displayCompany(job).slice(0, 1).toUpperCase())}</div>
+    <div class="job-main"><div class="job-topline"><h3 class="job-title"><button class="job-title-button" data-action="details">${escapeHtml(displayTitle(job))}</button></h3><span class="source-tag">${escapeHtml(job.sourceName || "Job listing")}</span></div>
+      <div class="job-meta"><strong>${escapeHtml(displayCompany(job))}</strong><span aria-hidden="true">·</span><span>${escapeHtml(decodeFeedText(job.location) || "Location not listed")}</span><span aria-hidden="true">·</span><span>${escapeHtml(relativeDate(job.postedAt))}</span></div>
+      <p class="job-summary">${escapeHtml(descriptionPreview(job.summary || job.description))}</p>
+      <div class="fit-row"><span class="fit-badge ${escapeHtml(match.band)}">${signal}</span>${evidence}<button class="fit-explain" data-action="details">Why it matches</button></div>
     </div>
-    <div class="job-actions"><button class="save-button ${isSaved ? "saved" : ""}" data-action="save">${isSaved ? "♥ Saved" : "♡ Save"}</button><button class="more-button" aria-label="More actions" data-action="menu">···</button><a class="card-link" href="${escapeHtml(job.url)}" target="_blank" rel="noopener noreferrer">View posting ↗</a>${statusLabel ? `<span class="job-status">${statusLabel}</span>` : ""}</div>
+    <div class="job-actions"><button class="save-button ${isSaved ? "saved" : ""}" data-action="save" aria-pressed="${isSaved}">${isSaved ? "Saved" : "Save"}</button><button class="dismiss-button" aria-label="${job.status === "dismissed" ? "Restore job" : "Dismiss job"}" title="${job.status === "dismissed" ? "Restore job" : "Dismiss job"}" data-action="dismiss"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"></path></svg></button><a class="card-link" href="${escapeHtml(job.url)}" target="_blank" rel="noopener noreferrer">View posting <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"></path></svg></a>${statusLabel ? `<span class="job-status">${statusLabel}</span>` : ""}</div>
   </article>`;
 }
 
 function renderSources() {
   const colors = ["", "purple", "blue", "orange"];
   const cards = [...state.sources, ...state.boards.map((board) => ({ ...board, id: "board-" + board.id, name: board.company + " · " + board.provider, kind: "company board", attributionUrl: board.careersUrl }))];
-  $("#source-grid").innerHTML = cards.map((source, index) => `<article class="source-card"><div class="source-logo ${colors[index % colors.length]}">${escapeHtml(source.name.split(/[ ·]/)[0].slice(0, 2).toUpperCase())}</div><div class="source-copy"><h3>${escapeHtml(source.name)}</h3><p>${escapeHtml(source.attribution || source.kind)} · ${escapeHtml(source.kind)}</p><a class="source-link" href="${escapeHtml(source.attributionUrl || "#")}" target="_blank" rel="noopener noreferrer">View source ↗</a><div class="source-status">${source.lastError ? `<span class="source-error">${escapeHtml(source.lastError)}</span>` : source.lastSyncedAt ? "Last checked " + escapeHtml(relativeDate(source.lastSyncedAt)) : "Not checked yet"}</div></div><input class="source-toggle" type="checkbox" aria-label="Enable ${escapeHtml(source.name)}" data-source="${escapeHtml(source.id)}" ${source.enabled ? "checked" : ""} /></article>`).join("");
+  $("#source-grid").innerHTML = cards.map((source, index) => `<article class="source-card"><div class="source-logo ${colors[index % colors.length]}" aria-hidden="true">${escapeHtml(source.name.split(/[ ·]/)[0].slice(0, 2).toUpperCase())}</div><div class="source-copy"><h3>${escapeHtml(source.name)}</h3><p>${escapeHtml(source.attribution || source.kind)} · ${escapeHtml(source.kind)}</p><a class="source-link" href="${escapeHtml(source.attributionUrl || "#")}" target="_blank" rel="noopener noreferrer">View source <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"></path></svg></a><div class="source-status">${source.lastError ? `<span class="source-error">${escapeHtml(source.lastError)}</span>` : source.lastSyncedAt ? "Last checked " + escapeHtml(relativeDate(source.lastSyncedAt)) : "Not checked yet"}</div></div><input class="source-toggle" type="checkbox" aria-label="Enable ${escapeHtml(source.name)}" data-source="${escapeHtml(source.id)}" ${source.enabled ? "checked" : ""} /></article>`).join("");
   $("#board-list").innerHTML = state.boards.map((board) => `<div class="board-row"><span><strong>${escapeHtml(board.company)}</strong> · ${escapeHtml(board.provider)} / ${escapeHtml(board.slug)}</span><span>${board.enabled ? "Enabled" : "Paused"}</span></div>`).join("");
 }
 
@@ -106,16 +116,26 @@ function render() {
   $("#heading-count").textContent = String(visible.length);
   $("#result-count").textContent = `Showing ${visible.length} ${visible.length === 1 ? "opportunity" : "opportunities"}`;
   $("#new-count").textContent = String(relevantNewCount);
-  $("#stat-new").innerHTML = `${relevantNewCount} <span>to review</span>`;
-  $("#stat-fits").innerHTML = `${state.jobs.filter((job) => state.matches[job.id]?.band === "strong" && job.status !== "dismissed").length} <span>to review</span>`;
+  $("#stat-new").innerHTML = `${relevantNewCount} <span>roles</span>`;
+  const strongMatches = state.jobs.filter((job) => state.matches[job.id]?.band === "strong" && !["dismissed", "applied"].includes(job.status)).length;
+  $("#stat-fits").innerHTML = `${strongMatches} <span>roles</span>`;
   $("#stat-focus").textContent = state.profile.level || "Early career";
-  $("#stat-location").textContent = [state.profile.location, state.profile.workMode].filter(Boolean).join(" · ") || "Set location preferences";
+  $("#stat-location").textContent = [state.profile.location, state.profile.workMode].filter(Boolean).join(" · ") || "Any location";
+  const hasCv = Boolean(state.profile.cvText?.trim());
+  const hasPreferences = Boolean((state.profile.roles || []).length || (state.profile.skills || []).length || state.profile.location || state.profile.workMode);
+  $("#hero-description").textContent = hasCv && hasPreferences ? "Your CV and preferences are guiding these matches." : hasCv ? "CV added. Add target roles or locations to narrow your matches." : hasPreferences ? "Preferences saved. Add your CV to match roles against your experience." : "Drop your CV or set your preferences to tailor your matches.";
+  $("#cv-drop-title").textContent = hasCv ? "CV added" : "Drop your CV here";
+  $("#cv-drop-status").textContent = hasCv ? (state.profile.cvFileName || "CV text saved") : "PDF, TXT, or Markdown";
+  $("#discover-upload-cv").textContent = hasCv ? "Replace CV" : "Choose file";
+  $("#cv-dropzone").classList.toggle("has-cv", hasCv);
   $("#sidebar-name").textContent = state.profile.name || "Your profile";
   $("#avatar-initials").textContent = (state.profile.name || "JS").split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
   $("#sidebar-target").textContent = (state.profile.roles || []).slice(0, 2).join(" · ") || "Add target roles";
   $("#breadcrumb-view").textContent = currentView[0].toUpperCase() + currentView.slice(1);
-  $("#list-title").firstChild.textContent = currentView === "discover" ? "Your opportunities " : currentView === "saved" ? "Saved opportunities " : "Applied opportunities ";
-  $("#list-subtitle").textContent = currentView === "discover" ? "A focused shortlist from the sources you chose." : "Your decisions stay here for easy follow-up.";
+  $("#list-title").firstChild.textContent = currentView === "discover" ? "Matched roles " : currentView === "saved" ? "Saved roles " : "Applied roles ";
+  $("#list-subtitle").textContent = currentView === "discover" ? "Ranked against your profile and selected sources." : currentView === "saved" ? "Roles you saved for another look." : "Roles you marked as applied.";
+  $("#empty-state h3").textContent = currentView === "saved" ? "No saved roles yet" : currentView === "applied" ? "No applications tracked yet" : "No roles match this view";
+  $("#empty-state p").textContent = currentView === "saved" ? "Save a role from Discover to keep it here." : currentView === "applied" ? "Mark a role as applied from its details to track it here." : "Change the fit filter or search terms, or add a role you found elsewhere.";
   $("#hero").classList.toggle("hidden", currentView !== "discover");
   $(".stats-row").classList.toggle("hidden", currentView !== "discover");
   $("#discover-view").classList.toggle("hidden", currentView === "sources");
@@ -142,6 +162,14 @@ function openProfile() {
   form.elements.skills.value = (state.profile.skills || []).join(", ");
   form.elements.dealbreakers.value = (state.profile.dealbreakers || []).join(", ");
   form.elements.cvText.value = state.profile.cvText || "";
+  const autofill = state.profile.autofill || {};
+  form.elements.autofillFullName.value = autofill.fullName || state.profile.name || "";
+  form.elements.autofillEmail.value = autofill.email || "";
+  form.elements.autofillPhone.value = autofill.phone || "";
+  form.elements.autofillCity.value = autofill.city || state.profile.location || "";
+  form.elements.autofillLinkedin.value = autofill.linkedin || "";
+  form.elements.autofillGithub.value = autofill.github || "";
+  form.elements.autofillPortfolio.value = autofill.portfolio || "";
   $("#cv-status").textContent = state.profile.cvFileName ? `Loaded: ${state.profile.cvFileName}` : "";
   $("#profile-dialog").showModal();
 }
@@ -149,14 +177,14 @@ function openProfile() {
 function showDetails(job) {
   const match = state.matches[job.id] || { reasons: [], gaps: [] };
   const bullets = [...match.reasons.map((text) => `<div class="evidence-item"><span>✓</span>${escapeHtml(text)}</div>`), ...match.gaps.map((text) => `<div class="evidence-item"><span>!</span>${escapeHtml(text)}</div>`)].join("");
-  $("#detail-content").innerHTML = `<div class="modal-head"><div><div class="section-kicker">${escapeHtml(job.sourceName || "JOB LISTING")}</div><h2>${escapeHtml(job.title)}</h2><p>${escapeHtml(displayCompany(job))} · ${escapeHtml(decodeFeedText(job.location))}</p></div><button class="icon-button close-modal" aria-label="Close">×</button></div><section class="detail-section"><h4>Why this may fit</h4><div class="evidence-list">${bullets || "Add target roles or skills to see profile overlap."}</div></section><section class="detail-section"><h4>Listing details</h4><p>${escapeHtml(decodeFeedText(job.description || "No description was provided."))}</p></section><div class="detail-actions"><button class="button button-outline" data-detail-action="draft">Prepare a message</button><button class="button button-outline" data-detail-action="applied">Mark applied</button><button class="button button-dark" data-detail-action="open">Open original posting ↗</button></div><section class="draft-panel hidden" id="draft-panel"><h4>Editable starter message</h4><textarea rows="7" aria-label="Editable application message"></textarea><p>Template only. Review every detail and edit it before use.</p></section>`;
+  $("#detail-content").innerHTML = `<div class="modal-head"><div><div class="section-kicker">${escapeHtml(job.sourceName || "JOB LISTING")}</div><h2>${escapeHtml(displayTitle(job))}</h2><p>${escapeHtml(displayCompany(job))} · ${escapeHtml(decodeFeedText(job.location) || "Location not listed")}</p></div><button type="button" class="icon-button close-modal" aria-label="Close">×</button></div><section class="detail-section"><h4>Why this may fit</h4><div class="evidence-list">${bullets || "Add target roles or skills to see profile overlap."}</div></section><section class="detail-section"><h4>Listing details</h4><p>${escapeHtml(decodeFeedText(job.description || "No description was provided."))}</p></section><div class="detail-actions"><button class="button button-outline" data-detail-action="draft">Prepare a message</button><button class="button button-outline" data-detail-action="applied">Mark applied</button><button class="button button-dark" data-detail-action="open">Open original posting ↗</button></div><section class="draft-panel hidden" id="draft-panel"><h4>Editable starter message</h4><textarea rows="7" aria-label="Editable application message"></textarea><p>Template only. Review every detail and edit it before use.</p></section>`;
   $("#detail-dialog").dataset.jobId = job.id;
   $("#detail-dialog").showModal();
 }
 
 document.querySelectorAll(".nav-item").forEach((item) => item.addEventListener("click", () => { currentView = item.dataset.view; render(); }));
 $("#search-filter").addEventListener("input", render);
-$("#fit-filter").addEventListener("change", render);
+$("#fit-filter").addEventListener("change", () => { $("#fit-filter").dataset.autoFallback = ""; render(); });
 $("#run-search").addEventListener("click", async () => {
   const button = $("#run-search");
   button.disabled = true;
@@ -166,8 +194,12 @@ $("#run-search").addEventListener("click", async () => {
     const result = await api("/api/sync", { method: "POST", body: "{}" });
     await refresh();
     const errors = result.sources.filter((source) => source.error).length;
-    const filtered = result.profileFilteredCount || 0;
-    toast(`${result.relevantCount || 0} profile matches${result.newCount ? ` · ${result.newCount} new` : ""}${filtered ? ` · filtered ${filtered} low-fit listing${filtered === 1 ? "" : "s"}` : ""}${errors ? ` · ${errors} source issue${errors === 1 ? "" : "s"}` : ""}`);
+    const found = result.foundCount || 0;
+    const relevant = result.relevantCount || 0;
+    if (!relevant && found) { $("#fit-filter").value = "all"; $("#fit-filter").dataset.autoFallback = "true"; render(); }
+    else if (relevant && $("#fit-filter").dataset.autoFallback === "true") { $("#fit-filter").value = "relevant"; $("#fit-filter").dataset.autoFallback = ""; render(); }
+    const summary = !found ? "No listings returned by enabled sources" : !relevant ? `No close profile matches · showing ${found} listings ranked by fit` : `${relevant} profile matches${result.newCount ? ` · ${result.newCount} new` : ""}`;
+    toast(`${summary}${errors ? ` · ${errors} source issue${errors === 1 ? "" : "s"}` : ""}`);
   } catch (error) { toast(error.message); }
   finally { button.disabled = false; button.querySelector("span").textContent = "Run search"; }
 });
@@ -176,38 +208,150 @@ $("#profile-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
   try {
-    await api("/api/profile", { method: "PATCH", body: JSON.stringify({ name: form.elements.name.value, roles: list(form.elements.roles.value), level: form.elements.level.value, location: form.elements.location.value, workMode: form.elements.workMode.value, skills: list(form.elements.skills.value), dealbreakers: list(form.elements.dealbreakers.value), cvText: form.elements.cvText.value }) });
+    await api("/api/profile", { method: "PATCH", body: JSON.stringify({ name: form.elements.name.value, roles: list(form.elements.roles.value), level: form.elements.level.value, location: form.elements.location.value, workMode: form.elements.workMode.value, skills: list(form.elements.skills.value), dealbreakers: list(form.elements.dealbreakers.value), cvText: form.elements.cvText.value, autofill: { fullName: form.elements.autofillFullName.value, email: form.elements.autofillEmail.value, phone: form.elements.autofillPhone.value, city: form.elements.autofillCity.value, linkedin: form.elements.autofillLinkedin.value, github: form.elements.autofillGithub.value, portfolio: form.elements.autofillPortfolio.value } }) });
     $("#profile-dialog").close(); await refresh(); toast("Profile saved.");
   } catch (error) { toast(error.message); }
 });
 
-$("#cv-file").addEventListener("change", async (event) => {
-  const file = event.target.files[0];
+$("#extension-pair").addEventListener("click", async () => {
+  const button = $("#extension-pair");
+  button.disabled = true;
+  $("#extension-pair-status").textContent = "Creating a private local pairing key…";
+  try {
+    const { token } = await api("/api/extension/pair", { method: "POST", body: "{}" });
+    $("#extension-token").value = token;
+    $("#extension-token-wrap").classList.remove("hidden");
+    try {await navigator.clipboard.writeText(token); $("#extension-pair-status").textContent = "Key copied. Paste it into the JobScout Chrome extension.";}
+    catch {$("#extension-pair-status").textContent = "Copy the key below and paste it into the JobScout Chrome extension.";}
+  } catch (error) {$("#extension-pair-status").textContent = error.message;}
+  finally {button.disabled = false;}
+});
+
+$("#extension-revoke").addEventListener("click", async () => {
+  try {
+    await api("/api/extension/pair", { method: "DELETE" });
+    $("#extension-token").value = "";
+    $("#extension-token-wrap").classList.add("hidden");
+    $("#extension-pair-status").textContent = "Extension key revoked.";
+  } catch (error) {$("#extension-pair-status").textContent = error.message;}
+});
+
+async function uploadCv(file) {
   if (!file) {return;}
+  $("#cv-drop-status").textContent = "Extracting text…";
   $("#cv-status").textContent = "Extracting text locally…";
   try {
     const result = await api("/api/profile/cv", { method: "POST", body: file, headers: { "content-type": file.type || "application/octet-stream", "x-file-name": encodeURIComponent(file.name) } });
     $("#profile-form").elements.cvText.value = result.cvText;
     $("#cv-status").textContent = `${result.fileName} · ${result.characters.toLocaleString()} characters extracted`;
-  } catch (error) { $("#cv-status").textContent = error.message; }
-});
+    await refresh();
+    toast("CV added to your profile.");
+  } catch (error) {
+    $("#cv-status").textContent = error.message;
+    $("#cv-drop-status").textContent = error.message;
+  }
+}
+
+$("#cv-file").addEventListener("change", (event) => { void uploadCv(event.currentTarget.files[0]); });
+$("#discover-cv-file").addEventListener("change", (event) => { void uploadCv(event.currentTarget.files[0]); event.currentTarget.value = ""; });
+$("#discover-upload-cv").addEventListener("click", () => $("#discover-cv-file").click());
+$("#discover-preferences").addEventListener("click", openProfile);
+$("#cv-dropzone").addEventListener("dragover", (event) => { event.preventDefault(); event.currentTarget.classList.add("dragging"); });
+$("#cv-dropzone").addEventListener("dragleave", (event) => { event.preventDefault(); event.currentTarget.classList.remove("dragging"); });
+$("#cv-dropzone").addEventListener("drop", (event) => { event.preventDefault(); event.currentTarget.classList.remove("dragging"); void uploadCv(event.dataTransfer.files[0]); });
 
 $("#clear-profile").addEventListener("click", async () => {
   const form = $("#profile-form");
   form.reset();
   $("#cv-status").textContent = "";
   form.elements.name.value = ""; form.elements.roles.value = ""; form.elements.level.value = "Entry level"; form.elements.location.value = ""; form.elements.workMode.value = ""; form.elements.skills.value = ""; form.elements.dealbreakers.value = ""; form.elements.cvText.value = "";
-  try { await api("/api/profile", { method: "PATCH", body: JSON.stringify({}) }); await refresh(); toast("Profile cleared."); }
+  for (const name of ["autofillFullName", "autofillEmail", "autofillPhone", "autofillCity", "autofillLinkedin", "autofillGithub", "autofillPortfolio"]) {form.elements[name].value = "";}
+  try { await api("/api/profile", { method: "PATCH", body: JSON.stringify({ autofill: { fullName: "", email: "", phone: "", city: "", linkedin: "", github: "", portfolio: "" } }) }); await refresh(); toast("Profile cleared."); }
   catch (error) { toast(error.message); }
 });
+
+function inferJobSource(value) {
+  const host = (() => { try {return new URL(value).hostname.toLowerCase();} catch {return "";} })();
+  if (/ycombinator|workatastartup/.test(host)) {return "YC Work at a Startup";}
+  if (/wellfound|angel\.co/.test(host)) {return "Wellfound";}
+  if (/greenhouse/.test(host)) {return "Greenhouse company board";}
+  if (/lever\.co/.test(host)) {return "Lever company board";}
+  if (/ashbyhq/.test(host)) {return "Ashby company board";}
+  if (/remotive/.test(host)) {return "Remotive";}
+  if (/remoteok/.test(host)) {return "Remote OK";}
+  if (/weworkremotely/.test(host)) {return "We Work Remotely RSS";}
+  if (/remotefirstjobs/.test(host)) {return "Remote First Jobs RSS";}
+  return "Manual link";
+}
+
+function showJobPreview(job, fit) {
+  const panel = $("#job-link-preview");
+  panel.classList.remove("hidden", "preview-error");
+  $("#job-preview-title").textContent = [job.title, job.company].filter(Boolean).join(" · ") || "Job page found";
+  $("#job-preview-summary").textContent = job.summary || "No short description was available from this page.";
+  const bandName = fit.band === "strong" ? "Strong match" : fit.band === "possible" ? "Possible match" : "Low match";
+  $("#job-preview-fit").textContent = `Profile fit: ${bandName}`;
+  const evidence = [...(fit.reasons || []), ...(fit.gaps || [])].slice(0, 3);
+  $("#job-preview-reasons").textContent = evidence.join(" ");
+  $("#job-preview-fit").className = `job-preview-fit ${fit.band}`;
+}
+
+function autoFillJobField(field, value) {
+  const clean = String(value || "").trim();
+  if (!clean) {return;}
+  if (!field.value.trim() || field.value === autoFilledJobFields[field.name]) {
+    field.value = clean;
+    autoFilledJobFields[field.name] = clean;
+  }
+}
+
+async function previewJobLink() {
+  const form = $("#job-form");
+  const url = form.elements.url.value.trim();
+  if (url && url === lastRequestedJobUrl) {return;}
+  const requestId = ++jobPreviewRequest;
+  const panel = $("#job-link-preview");
+  if (!/^https?:\/\//i.test(url)) {
+    $("#job-link-status").textContent = "Paste a public posting link to fetch its details.";
+    panel.classList.add("hidden");
+    return;
+  }
+  lastRequestedJobUrl = url;
+  $("#job-link-status").textContent = "Fetching job details from the public page…";
+  panel.classList.add("hidden");
+  try {
+    const result = await api("/api/jobs/preview", { method: "POST", body: JSON.stringify({ url }) });
+    if (requestId !== jobPreviewRequest || form.elements.url.value.trim() !== url) {return;}
+    const job = result.job;
+    autoFillJobField(form.elements.title, job.title);
+    autoFillJobField(form.elements.company, job.company);
+    autoFillJobField(form.elements.location, job.location);
+    autoFillJobField(form.elements.description, job.description);
+    form.elements.source.value = inferJobSource(url);
+    $("#job-link-status").textContent = job.foundStructuredJob ? `Job details found on ${job.sourceName}. Review and edit before adding.` : `Page details found on ${job.sourceName}. Check the fields before adding.`;
+    showJobPreview(job, result.fit);
+  } catch (error) {
+    if (requestId !== jobPreviewRequest) {return;}
+    lastRequestedJobUrl = "";
+    $("#job-link-status").textContent = `${error.message} Enter the details manually if needed.`;
+    panel.classList.add("hidden");
+  }
+}
+
+$("#job-form").elements.url.addEventListener("input", () => {
+  clearTimeout(jobPreviewTimer);
+  lastRequestedJobUrl = "";
+  jobPreviewTimer = setTimeout(() => { void previewJobLink(); }, 650);
+});
+$("#job-form").elements.url.addEventListener("change", () => { clearTimeout(jobPreviewTimer); void previewJobLink(); });
 
 $("#job-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
   const description = `${form.elements.experience.value !== "unknown" ? `Experience level: ${form.elements.experience.selectedOptions[0].text}. ` : ""}${form.elements.description.value}`;
   try {
-    await api("/api/jobs", { method: "POST", body: JSON.stringify({ title: form.elements.title.value, company: form.elements.company.value, location: form.elements.location.value, url: form.elements.url.value, source: form.elements.source.value, experienceLevel: form.elements.experience.value, description }) });
-    $("#job-dialog").close(); form.reset(); currentView = "discover"; await refresh(); toast("Opportunity added.");
+    await api("/api/jobs", { method: "POST", body: JSON.stringify({ title: form.elements.title.value, company: form.elements.company.value, location: form.elements.location.value, url: form.elements.url.value, source: form.elements.source.value, experienceLevel: form.elements.experience.value, description, summary: descriptionPreview(form.elements.description.value) }) });
+    $("#job-dialog").close(); form.reset(); autoFilledJobFields = {}; $("#job-link-preview").classList.add("hidden"); $("#job-link-status").textContent = "Paste a public posting link to fetch its details."; currentView = "discover"; await refresh(); toast("Opportunity added and matched to your profile.");
   } catch (error) { toast(error.message); }
 });
 
@@ -240,13 +384,14 @@ async function handleClick(event) {
     else if (action.dataset.action === "save") {
       try { await api(`/api/jobs/${encodeURIComponent(job.id)}`, { method: "PATCH", body: JSON.stringify({ status: job.status === "saved" ? "new" : "saved" }) }); await refresh(); }
       catch (error) { toast(error.message); }
-    } else if (action.dataset.action === "menu") {
+    } else if (action.dataset.action === "dismiss") {
       const nextStatus = job.status === "dismissed" ? "new" : "dismissed";
       try { await api(`/api/jobs/${encodeURIComponent(job.id)}`, { method: "PATCH", body: JSON.stringify({ status: nextStatus }) }); await refresh(); toast(nextStatus === "dismissed" ? "Opportunity dismissed." : "Opportunity restored."); }
       catch (error) { toast(error.message); }
     }
   }
-  if (event.target.closest(".close-modal")) {$("#detail-dialog").close();}
+  const closeButton = event.target.closest(".close-modal");
+  if (closeButton) { closeButton.closest("dialog")?.close(); }
   const detailAction = event.target.closest("[data-detail-action]");
   if (detailAction) {
     const job = state.jobs.find((item) => item.id === $("#detail-dialog").dataset.jobId);
@@ -269,7 +414,6 @@ async function handleClick(event) {
 
 $("#open-profile").addEventListener("click", openProfile);
 $("#open-preferences").addEventListener("click", openProfile);
-$("#cta-profile").addEventListener("click", openProfile);
 ["#empty-add", "#add-job-footer", "#source-add-job"].forEach((selector) => $(selector).addEventListener("click", () => $("#job-dialog").showModal()));
 $("#mobile-menu").addEventListener("click", () => document.querySelector(".sidebar").classList.toggle("open"));
 

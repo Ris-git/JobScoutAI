@@ -27,6 +27,7 @@ JOBSCOUT_SYNC_ON_START=false yarn start
 - Deduplicate by posting URL, preserve source attribution, and show per-source errors.
 - Review explainable fit signals; search, filter, save, dismiss, and track applications.
 - Create an editable message starter and open the original posting to apply manually.
+- Pair the optional Chrome extension to check a visible job against your profile and fill recognized, blank application fields for your review.
 
 Matching is a transparent keyword and rules heuristic, not an AI model or a probability of getting hired. Job eligibility and freshness should be checked on the original listing.
 
@@ -40,6 +41,18 @@ Matching is a transparent keyword and rules heuristic, not an AI model or a prob
 | YC Work at a Startup, Wellfound | Add a listing URL manually; no official feed/API connector is configured |
 
 JobScout does not log into job boards, use undocumented endpoints, or submit applications. Gmail/WhatsApp digests and AI-generated application materials are not implemented.
+
+## Chrome autofill extension
+
+The personal Manifest V3 extension lives in [`extension/`](extension/). It needs no AI provider or API key. It reads the active page only after you click the extension, sends a short job summary to your local JobScout server for a fit explanation, and fills only blank, visible fields it can confidently identify from the details you confirmed in **Profile & CV → Chrome autofill**.
+
+1. Start JobScout at <http://127.0.0.1:3000>.
+2. Open **Profile & CV**, confirm the autofill details, and choose **Create pairing key**.
+3. In Chrome, open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select this repository’s `extension` folder.
+4. Click the JobScout extension icon and paste the pairing key. The key is stored in Chrome extension storage; revoke it from JobScout’s profile dialog at any time.
+5. Open a job page, click the extension, choose **Check job fit**, review the match, then choose **Fill recognized fields**. Review every filled value and submit the application yourself.
+
+The initial autofill covers name, email, phone, city/location, LinkedIn, GitHub, and portfolio URL. It does not fill salary, work authorization, demographic or legal questions, long-form application answers, or upload a resume. It does not click through pages or submit forms. Page extraction and form detection are heuristic, so verify results and expect some custom ATS fields to be skipped. The extension sends the current page’s job title, company, location, description (up to 12,000 characters), and URL to the local server; the server uses your stored profile to return the match. It does not send the CV text to the extension. The pairing key grants access to the structured profile fields and should be treated as a secret.
 
 ## Local data
 

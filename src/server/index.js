@@ -1,6 +1,8 @@
 import { createServer } from "node:http";
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { lookup } from "node:dns/promises";
 import { readFile } from "node:fs/promises";
+import { isIP } from "node:net";
 import { extname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PDFParse } from "pdf-parse";
@@ -13,6 +15,8 @@ const host = process.env.HOST || "127.0.0.1";
 const port = Number(process.env.PORT || 3000);
 const jsonLimit = 1024 * 1024;
 const cvLimit = 8 * 1024 * 1024;
+const jobPageLimit = 2 * 1024 * 1024;
+const JOB_PAGE_TIMEOUT_MS = 12_000;
 const mimeTypes = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
@@ -55,6 +59,47 @@ function cleanList(value, maxCount = 20) {
   return Array.isArray(value) ? value.map((item) => cleanString(item, 120)).filter(Boolean).slice(0, maxCount) : [];
 }
 
+const autofillFields = ["fullName", "email", "phone", "city", "linkedin", "github", "portfolio"];
+
+function cleanAutofill(value, current = {}) {
+  const result = {};
+  for (const field of autofillFields) {result[field] = cleanString(value?.[field] ?? current[field], field === "fullName" ? 120 : 300);}
+  return result;
+}
+
+function extensionCors(response) {
+  // This local API uses bearer-token authorization instead of cookies. A wildcard
+  // avoids brittle extension-ID checks for unpacked installs; no profile is
+  // returned without the high-entropy pairing token below.
+  response.setHeader("access-control-allow-origin", "*");
+  response.setHeader("access-control-allow-methods", "GET, POST, OPTIONS");
+  response.setHeader("access-control-allow-headers", "authorization, content-type");
+  response.setHeader("access-control-max-age", "600");
+}
+
+function extensionAuthError(request, store) {
+  if (!store.extensionTokenHash) {return "No active pairing key. Create one in JobScout → Profile & CV → Chrome autofill.";}
+  const token = String(request.headers.authorization || "").replace(/^Bearer\s+/i, "");
+  if (!token) {return "Paste the active JobScout pairing key into the extension.";}
+  const received = Buffer.from(createHash("sha256").update(token).digest("hex"));
+  const expected = Buffer.from(store.extensionTokenHash);
+  return received.length === expected.length && timingSafeEqual(received, expected)
+    ? ""
+    : "This key does not match JobScout’s active key. Create a new key in JobScout and paste that latest key here; new keys replace older ones.";
+}
+
+function extensionProfile(profile) {
+  return {
+    name: profile.name || "",
+    roles: profile.roles || [],
+    level: profile.level || "",
+    location: profile.location || "",
+    workMode: profile.workMode || "",
+    skills: profile.skills || [],
+    autofill: cleanAutofill(profile.autofill),
+  };
+}
+
 function validListingUrl(value) {
   try {
     const url = new URL(value);
@@ -62,6 +107,144 @@ function validListingUrl(value) {
   } catch {
     return "";
   }
+}
+
+function isPrivateAddress(address) {
+  const version = isIP(address);
+  if (version === 4) {
+    const octets = address.split(".").map(Number);
+    const [a, b] = octets;
+    return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && (b === 0 || b === 168)) || (a === 198 && (b === 18 || b === 19 || b === 51)) ||
+      (a === 203 && b === 0) || a >= 224;
+  }
+  if (version === 6) {
+    const normalized = address.toLowerCase();
+    return normalized === "::" || normalized === "::1" || normalized.startsWith("fc") || normalized.startsWith("fd") ||
+      normalized.startsWith("fe8") || normalized.startsWith("fe9") || normalized.startsWith("fea") || normalized.startsWith("feb") || normalized.startsWith("ff") ||
+      normalized.startsWith("::ffff:127.") || normalized.startsWith("::ffff:10.") || normalized.startsWith("::ffff:192.168.");
+  }
+  return true;
+}
+
+async function validatePublicPageUrl(value) {
+  const cleanUrl = validListingUrl(value);
+  if (!cleanUrl) {throw new Error("Enter a valid http or https job link.");}
+  const url = new URL(cleanUrl);
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (url.port && !["80", "443"].includes(url.port)) {throw new Error("Job links must use the standard web ports.");}
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
+    throw new Error("That address is not a public job page.");
+  }
+  const literal = isIP(host);
+  const addresses = literal ? [{ address: host }] : await lookup(host, { all: true, verbatim: true });
+  if (!addresses.length || addresses.some(({ address }) => isPrivateAddress(address))) {
+    throw new Error("That address is not a public job page.");
+  }
+  return url;
+}
+
+function decodeHtml(value) {
+  const named = { amp: "&", apos: "'", bull: "•", gt: ">", lt: "<", nbsp: " ", ndash: "–", mdash: "—", quot: '"', rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“" };
+  return String(value || "").replaceAll(/&(#(?:x[\da-f]+|\d+)|[a-z]+);/gi, (entity, code) => {
+    if (code[0] !== "#") {return named[code.toLowerCase()] ?? entity;}
+    const point = code[1].toLowerCase() === "x" ? Number.parseInt(code.slice(2), 16) : Number.parseInt(code.slice(1), 10);
+    return Number.isInteger(point) && point > 0 && point <= 1_114_111 ? String.fromCodePoint(point) : "";
+  });
+}
+
+function plainPageText(value) {
+  return decodeHtml(String(value || "").replaceAll(/<(script|style|noscript)[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
+    .replaceAll(/<br\s*\/?>/gi, "\n").replaceAll(/<\/(p|li|h[1-6]|div)\s*>/gi, "\n")
+    .replaceAll(/<[^>]+>/g, " ").replaceAll(/[\t\f\v ]+/g, " ").replaceAll(/ *\n */g, "\n").replaceAll(/\n{3,}/g, "\n\n").trim());
+}
+
+function readMeta(html, key) {
+  for (const [, tag] of html.matchAll(/<meta\b[^>]*>/gi)) {
+    const attrs = Object.fromEntries([...tag.matchAll(/([\w:-]+)\s*=\s*(["'])(.*?)\2/gi)].map(([, name, , value]) => [name.toLowerCase(), value]));
+    if ((attrs.property || attrs.name || "").toLowerCase() === key.toLowerCase()) {return decodeHtml(attrs.content || "");}
+  }
+  return "";
+}
+
+function findJobPosting(value) {
+  if (Array.isArray(value)) {return value.map(findJobPosting).find(Boolean) || null;}
+  if (!value || typeof value !== "object") {return null;}
+  const type = Array.isArray(value["@type"]) ? value["@type"] : [value["@type"]];
+  if (type.includes("JobPosting")) {return value;}
+  for (const nested of Object.values(value)) {const found = findJobPosting(nested); if (found) {return found;}}
+  return null;
+}
+
+function locationFromPosting(posting) {
+  if (String(posting.jobLocationType || "").toUpperCase() === "TELECOMMUTE") {return "Remote";}
+  const locations = Array.isArray(posting.jobLocation) ? posting.jobLocation : [posting.jobLocation];
+  return locations.map((item) => {
+    const address = item?.address || item;
+    return [address?.addressLocality, address?.addressRegion, address?.addressCountry?.name || address?.addressCountry].filter(Boolean).join(", ");
+  }).filter(Boolean).join(" · ");
+}
+
+function summarizeJobDescription(description) {
+  const clean = String(description || "").replaceAll(/\s+/g, " ").trim();
+  if (!clean) {return "No public job description was available on this page.";}
+  const sentences = clean.match(/[^.!?]+[.!?]?/g) || [clean];
+  const summary = sentences.slice(0, 2).join(" ").trim();
+  return summary.length <= 320 ? summary : summary.slice(0, 317).trimEnd() + "…";
+}
+
+function parseJobPage(html, url) {
+  const candidates = [];
+  for (const [, raw] of html.matchAll(/<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script\s*>/gi)) {
+    try { candidates.push(findJobPosting(JSON.parse(raw.replaceAll(/<!--[\s\S]*?-->/g, "").trim()))); } catch {}
+  }
+  const posting = candidates.find(Boolean) || {};
+  const heading = plainPageText(html.match(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i)?.[1] || "");
+  const title = plainPageText(posting.title || readMeta(html, "og:title") || readMeta(html, "twitter:title") || heading);
+  const description = plainPageText(posting.description || readMeta(html, "og:description") || readMeta(html, "description") || readMeta(html, "twitter:description") || html.match(/<main\b[^>]*>([\s\S]*?)<\/main\s*>/i)?.[1] || html.match(/<article\b[^>]*>([\s\S]*?)<\/article\s*>/i)?.[1] || "").slice(0, 12_000);
+  const organization = posting.hiringOrganization;
+  const company = plainPageText(typeof organization === "string" ? organization : organization?.name || readMeta(html, "og:site_name") || "");
+  return {
+    title: title.slice(0, 240),
+    company: company.slice(0, 160),
+    location: locationFromPosting(posting) || readMeta(html, "job:location") || "",
+    description,
+    summary: summarizeJobDescription(description),
+    canonicalUrl: validListingUrl(posting.url || html.match(/<link\b[^>]*rel\s*=\s*["']canonical["'][^>]*href\s*=\s*(["'])(.*?)\1/i)?.[2] || url.toString()) || url.toString(),
+    postedAt: typeof posting.datePosted === "string" ? posting.datePosted : "",
+    sourceName: new URL(url).hostname.replace(/^www\./, ""),
+    foundStructuredJob: Boolean(posting.title || posting.description || posting.hiringOrganization),
+  };
+}
+
+async function fetchJobPage(value) {
+  let url = await validatePublicPageUrl(value);
+  for (let redirectCount = 0; redirectCount <= 4; redirectCount += 1) {
+    const response = await fetch(url, {
+      headers: { "user-agent": "Mozilla/5.0 (compatible; JobScout/0.1; +personal job-search assistant)", accept: "text/html,application/xhtml+xml" },
+      signal: AbortSignal.timeout(JOB_PAGE_TIMEOUT_MS),
+      redirect: "manual",
+    });
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const location = response.headers.get("location");
+      if (!location || redirectCount === 4) {throw new Error("This job link redirects too many times to read safely.");}
+      url = await validatePublicPageUrl(new URL(location, url).toString());
+      continue;
+    }
+    if (response.status === 401 || response.status === 403) {throw new Error(`This site blocks automatic reads (HTTP ${response.status}). Paste the job details below and JobScout will still match them to your profile.`);}
+    if (response.status === 404) {throw new Error("This link returned 404. Check that the posting is still available, or enter its details manually.");}
+    if (!response.ok) {throw new Error(`The page returned HTTP ${response.status}. You can still enter its details manually.`);}
+    if (!(response.headers.get("content-type") || "").toLowerCase().includes("text/html")) {throw new Error("This link does not serve a readable job page.");}
+    const declaredSize = Number(response.headers.get("content-length") || 0);
+    if (declaredSize > jobPageLimit) {throw new Error("This page is too large to fetch.");}
+    const html = await response.text();
+    if (Buffer.byteLength(html) > jobPageLimit) {throw new Error("This page is too large to fetch.");}
+    const job = parseJobPage(html, url);
+    if (!job.title && !job.description) {throw new Error("The page loaded, but it did not expose readable job details. Paste the job title and description manually.");}
+    return job;
+  }
+  throw new Error("Could not follow this job link.");
 }
 
 async function uploadCv(request, response) {
@@ -95,6 +278,51 @@ async function uploadCv(request, response) {
 }
 
 async function handleApi(request, response, pathname) {
+  if (pathname.startsWith("/api/extension/")) {
+    if (request.method === "OPTIONS") {
+      extensionCors(response);
+      response.writeHead(204); response.end(); return;
+    }
+    if (request.method === "POST" && pathname === "/api/extension/pair") {
+      const hostHeader = String(request.headers.host || "").toLowerCase();
+      const origin = String(request.headers.origin || "");
+      if (!((hostHeader === "127.0.0.1:3000" && origin === "http://127.0.0.1:3000") || (hostHeader === "localhost:3000" && origin === "http://localhost:3000"))) {
+        return sendJson(response, 403, { error: "Open JobScout locally to create a pairing key." });
+      }
+      const token = randomBytes(32).toString("hex");
+      await updateStore((store) => {store.extensionTokenHash = createHash("sha256").update(token).digest("hex");});
+      return sendJson(response, 200, { token });
+    }
+    if (request.method === "DELETE" && pathname === "/api/extension/pair") {
+      const hostHeader = String(request.headers.host || "").toLowerCase();
+      const origin = String(request.headers.origin || "");
+      if (!((hostHeader === "127.0.0.1:3000" && origin === "http://127.0.0.1:3000") || (hostHeader === "localhost:3000" && origin === "http://localhost:3000"))) {
+        return sendJson(response, 403, { error: "Open JobScout locally to revoke the pairing key." });
+      }
+      await updateStore((store) => {store.extensionTokenHash = "";});
+      return sendJson(response, 200, { connected: false });
+    }
+    extensionCors(response);
+    const store = await readStore();
+    const authError = extensionAuthError(request, store);
+    if (authError) {return sendJson(response, 401, { error: authError });}
+    if (request.method === "GET" && pathname === "/api/extension/profile") {
+      return sendJson(response, 200, { profile: extensionProfile(store.profile) });
+    }
+    if (request.method === "POST" && pathname === "/api/extension/match") {
+      const body = await readJson(request);
+      const job = {
+        title: cleanString(body.title, 300), company: cleanString(body.company, 200),
+        location: cleanString(body.location, 200), description: cleanString(body.description, 12_000),
+        url: validListingUrl(cleanString(body.url, 2000)),
+      };
+      if (!job.title && !job.description) {return sendJson(response, 422, { error: "Could not read a job title or description from this page." });}
+      const fit = matchJob(job, store.profile);
+      return sendJson(response, 200, { job, fit });
+    }
+    return sendJson(response, 404, { error: "Unknown extension endpoint." });
+  }
+
   if (request.method === "GET" && pathname === "/api/state") {
     const store = await readStore();
     const matches = Object.fromEntries(store.jobs.map((job) => [job.id, matchJob(job, store.profile)]));
@@ -118,6 +346,7 @@ async function handleApi(request, response, pathname) {
         skills: cleanList(body.skills, 40),
         dealbreakers: cleanList(body.dealbreakers, 20),
         cvText: cleanString(body.cvText, 60_000),
+        autofill: cleanAutofill(body.autofill, store.profile.autofill),
       };
       if (body.clearCv) {store.profile.cvFileName = "";}
     });
@@ -125,6 +354,19 @@ async function handleApi(request, response, pathname) {
   }
 
   if (request.method === "POST" && pathname === "/api/profile/cv") {return uploadCv(request, response);}
+
+  if (request.method === "POST" && pathname === "/api/jobs/preview") {
+    const body = await readJson(request);
+    const url = validListingUrl(cleanString(body.url, 2000));
+    if (!url) {return sendJson(response, 400, { error: "Enter a valid http or https job link." });}
+    try {
+      const job = await fetchJobPage(url);
+      const store = await readStore();
+      return sendJson(response, 200, { job, fit: matchJob(job, store.profile) });
+    } catch (error) {
+      return sendJson(response, 422, { error: error.message || "Could not read this public job page. You can still enter its details manually." });
+    }
+  }
 
   if (request.method === "POST" && pathname === "/api/jobs") {
     const body = await readJson(request);
@@ -138,6 +380,7 @@ async function handleApi(request, response, pathname) {
       company,
       location: cleanString(body.location, 180) || "Location not listed",
       description: cleanString(body.description, 12_000),
+      summary: cleanString(body.summary, 400),
       experienceLevel: cleanString(body.experienceLevel, 30) || "unknown",
       url,
       postedAt: null,
