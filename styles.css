@@ -287,3 +287,38 @@ button,a,input,select,textarea{-webkit-tap-highlight-color:transparent}
 .autofill-grid{padding:0;gap:10px}
 .extension-pair-actions{display:flex;gap:8px;flex-wrap:wrap}
 .profile-extension .field-hint{display:block}
+.application-view{padding:5px 0 28px}
+.application-heading{align-items:center;margin-bottom:16px}
+.application-heading-actions{display:flex;align-items:center;gap:14px}
+.application-hint{flex:0 0 auto;color:#737a8b;font-size:11px}
+.application-board{display:grid;grid-template-columns:repeat(5,minmax(220px,1fr));gap:11px;overflow-x:auto;padding:2px 2px 14px;scroll-snap-type:x proximity}
+.application-column{min-width:220px;padding:10px;border:1px solid #e0e3ee;border-radius:8px;background:#f5f6fa;scroll-snap-align:start;transition:background-color 120ms,border-color 120ms}
+.application-column>header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 2px 10px}
+.application-column>header h3{margin:0;color:#343a59;font:600 12px/1.4 Inter,"DM Sans",sans-serif}
+.application-column>header span{display:grid;place-items:center;min-width:21px;height:21px;padding:0 5px;border-radius:5px;background:#e8eaf4;color:#555d78;font-size:10px;font-weight:600}
+.application-lane{display:grid;align-content:start;gap:8px;min-height:210px;border-radius:6px;transition:background-color 120ms}
+.application-column.is-drop-target{border-color:#9aa4ed;background:#eceeff}
+.application-card{padding:11px;border:1px solid #e0e3ec;border-radius:7px;background:#fff;box-shadow:0 2px 5px #262e6210;cursor:grab;transition:opacity 120ms,box-shadow 120ms,transform 120ms}
+.application-card:hover{box-shadow:0 5px 12px #262e621a;transform:translateY(-1px)}
+.application-card:active{cursor:grabbing}
+.application-card.is-dragging{opacity:.42}
+.application-card:focus-within{outline:2px solid #aab2ef;outline-offset:1px}
+.application-card-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.application-company-mark{display:grid;place-items:center;width:25px;height:25px;border-radius:6px;background:#eceeff;color:#3846aa;font-size:10px;font-weight:700}
+.application-moved{color:#81879a;font-size:9px}
+.application-card h3{margin:0 0 5px;font:600 12px/1.4 Inter,"DM Sans",sans-serif;letter-spacing:-.1px;color:#272c44}
+.application-card .job-title-button{font:inherit;color:inherit}
+.application-company{margin:0;color:#60687b;font-size:10px;line-height:1.45}
+.application-note-preview{margin:8px 0 0;padding:7px 8px;border-left:2px solid #c3c9f6;background:#f6f7fc;color:#586078;font-size:10px;line-height:1.45;overflow-wrap:anywhere}
+.application-card-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;padding-top:8px;border-top:1px solid #eef0f5}
+.application-stage-select{width:calc(100% - 33px);height:30px;padding:0 7px;border:1px solid #dfe2eb;border-radius:5px;background:#fff;color:#4f566a;font-size:10px}
+.application-open{display:grid;place-items:center;width:28px;height:28px;border-radius:5px;color:#354594;text-decoration:none;font-size:16px}
+.application-open:hover{background:#eceeff}
+.application-no-link{color:#858b9e;font-size:9px}
+.application-lane-empty{display:grid;place-items:center;min-height:90px;padding:12px;border:1px dashed #d7dbe8;border-radius:6px;color:#858b9e;font-size:10px;text-align:center}
+.tracking-editor{display:grid;gap:11px}
+.tracking-editor .field{display:grid;gap:5px}
+.tracking-editor .field select,.tracking-editor .field textarea{width:100%;border:1px solid #d9ddea;border-radius:6px;padding:9px 10px;color:#30364e;background:#fff;font:12px/1.5 "DM Sans",sans-serif}
+.tracking-editor .button{justify-self:start}
+.tracking-updated{color:#7b8293;font-size:10px}
+@media(max-width:760px){.application-heading{align-items:flex-start;flex-direction:column;gap:7px}.application-heading-actions{width:100%;justify-content:space-between;gap:8px}.application-heading-actions .button{flex:0 0 auto}.application-board{grid-template-columns:none;grid-auto-columns:minmax(240px,82vw);grid-auto-flow:column;overflow-x:auto;overscroll-behavior-inline:contain;scroll-snap-type:x mandatory}.application-column{min-width:0}.application-lane{min-height:260px}}

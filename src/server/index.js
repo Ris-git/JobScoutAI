@@ -368,6 +368,45 @@ async function handleApi(request, response, pathname) {
     }
   }
 
+  if (request.method === "POST" && pathname === "/api/applications") {
+    const body = await readJson(request);
+    const title = cleanString(body.title, 240);
+    const company = cleanString(body.company, 160);
+    const providedUrl = cleanString(body.url, 2000);
+    const url = validListingUrl(providedUrl);
+    const allowedStages = new Set(["applied", "replied", "interview", "offer", "closed"]);
+    const applicationStage = cleanString(body.applicationStage, 30) || "applied";
+    if (!title || !company) {return sendJson(response, 400, { error: "Job title and company are required." });}
+    if (providedUrl && !url) {return sendJson(response, 400, { error: "Enter a valid HTTP(S) job link, or leave it blank." });}
+    if (!allowedStages.has(applicationStage)) {return sendJson(response, 400, { error: "Choose a valid application stage." });}
+    const now = new Date().toISOString();
+    const job = {
+      id: "manual-" + randomUUID(),
+      title,
+      company,
+      location: cleanString(body.location, 180) || "Location not listed",
+      description: "",
+      summary: "",
+      url,
+      postedAt: null,
+      firstSeenAt: now,
+      lastSeenAt: now,
+      sourceId: "manual-application",
+      sourceName: "Manual application",
+      attribution: "Manual application",
+      attributionUrl: url,
+      tags: [],
+      status: "applied",
+      applicationStage,
+      applicationNote: cleanString(body.applicationNote, 1200),
+      appliedAt: now,
+      applicationStageUpdatedAt: now,
+      updatedAt: now,
+    };
+    await updateStore((store) => {store.jobs.unshift(job);});
+    return sendJson(response, 201, job);
+  }
+
   if (request.method === "POST" && pathname === "/api/jobs") {
     const body = await readJson(request);
     const title = cleanString(body.title, 240);
@@ -400,14 +439,32 @@ async function handleApi(request, response, pathname) {
   if (request.method === "PATCH" && pathname.startsWith("/api/jobs/")) {
     const id = decodeURIComponent(pathname.slice("/api/jobs/".length));
     const body = await readJson(request);
-    const allowed = new Set(["new", "saved", "dismissed", "applied"]);
-    if (!allowed.has(body.status)) {return sendJson(response, 400, { error: "Status must be new, saved, dismissed, or applied." });}
+    const allowedStatuses = new Set(["new", "saved", "dismissed", "applied"]);
+    const allowedStages = new Set(["applied", "replied", "interview", "offer", "closed"]);
+    if (body.status !== undefined && !allowedStatuses.has(body.status)) {return sendJson(response, 400, { error: "Status must be new, saved, dismissed, or applied." });}
+    if (body.applicationStage !== undefined && !allowedStages.has(body.applicationStage)) {return sendJson(response, 400, { error: "Choose a valid application stage." });}
+    if (body.status === undefined && body.applicationStage === undefined && body.applicationNote === undefined) {return sendJson(response, 400, { error: "Provide a job status, application stage, or note." });}
     let updated = null;
     await updateStore((store) => {
       const job = store.jobs.find((item) => item.id === id);
       if (job) {
-        job.status = body.status;
-        job.updatedAt = new Date().toISOString();
+        const now = new Date().toISOString();
+        if (body.status !== undefined) {
+          job.status = body.status;
+          if (body.status === "applied" && !job.applicationStage) {
+            job.applicationStage = "applied";
+            job.appliedAt = job.appliedAt || now;
+            job.applicationStageUpdatedAt = now;
+          }
+        }
+        if (body.applicationStage !== undefined) {
+          if (job.applicationStage !== body.applicationStage || !job.applicationStage) {job.applicationStageUpdatedAt = now;}
+          job.applicationStage = body.applicationStage;
+          job.status = "applied";
+          job.appliedAt = job.appliedAt || now;
+        }
+        if (body.applicationNote !== undefined) {job.applicationNote = cleanString(body.applicationNote, 1200);}
+        job.updatedAt = now;
         updated = job;
       }
     });

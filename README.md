@@ -25,7 +25,8 @@ JOBSCOUT_SYNC_ON_START=false yarn start
 - Add public Greenhouse, Lever, or Ashby employer boards by board slug.
 - Add any job by URL, including YC Work at a Startup and Wellfound listings.
 - Deduplicate by posting URL, preserve source attribution, and show per-source errors.
-- Review explainable fit signals; search, filter, save, dismiss, and track applications.
+- Review explainable fit signals; search, filter, save, and dismiss roles. Track applications on a five-stage board: Applied, Response received, Interview, Offer, and Closed. Move cards by drag-and-drop or the stage menu, and keep one short note per application.
+- Add an application manually with a title and company; a job link is optional.
 - Create an editable message starter and open the original posting to apply manually.
 - Pair the optional Chrome extension to check a visible job against your profile and fill recognized, blank application fields for your review.
 

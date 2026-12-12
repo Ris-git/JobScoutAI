@@ -1,4 +1,11 @@
 const state = { profile: {}, jobs: [], sources: [], boards: [], runs: [], matches: {} };
+const applicationStages = [
+  { id: "applied", label: "Applied" },
+  { id: "replied", label: "Response received" },
+  { id: "interview", label: "Interview" },
+  { id: "offer", label: "Offer" },
+  { id: "closed", label: "Closed" },
+];
 const $ = (selector) => document.querySelector(selector);
 const list = (value) => value.split(",").map((item) => item.trim()).filter(Boolean);
 const escapeHtml = (value = "") => String(value).replaceAll(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
@@ -83,6 +90,34 @@ function descriptionPreview(value, limit = 220) {
   return cut.slice(0, wordBoundary > limit * 0.7 ? wordBoundary : limit).trimEnd() + "…";
 }
 
+function applicationStage(job) {
+  if (applicationStages.some((stage) => stage.id === job.applicationStage)) {return job.applicationStage;}
+  return job.status === "applied" ? "applied" : "";
+}
+
+function renderApplications() {
+  const query = $("#search-filter").value.trim().toLowerCase();
+  const jobs = state.jobs.filter((job) => applicationStage(job) && (!query || [job.title, job.company, job.location, job.applicationNote].join(" ").toLowerCase().includes(query)));
+  $("#application-count").textContent = String(jobs.length);
+  $("#application-empty").classList.toggle("hidden", jobs.length > 0);
+  $("#application-board").classList.toggle("hidden", jobs.length === 0);
+  $("#application-board").innerHTML = applicationStages.map((stage) => {
+    const cards = jobs.filter((job) => applicationStage(job) === stage.id).map((job) => {
+      const movedAt = job.applicationStageUpdatedAt || job.appliedAt || job.updatedAt;
+      const options = applicationStages.map((option) => `<option value="${option.id}" ${option.id === stage.id ? "selected" : ""}>${option.label}</option>`).join("");
+      const postingLink = job.url ? `<a href="${escapeHtml(job.url)}" target="_blank" rel="noopener noreferrer" class="application-open" aria-label="Open ${escapeHtml(displayTitle(job))} posting">↗</a>` : `<span class="application-no-link">No link</span>`;
+      return `<article class="application-card" draggable="true" data-job="${escapeHtml(job.id)}" data-application-job="${escapeHtml(job.id)}" aria-label="${escapeHtml(displayTitle(job))}, ${stage.label}">
+        <div class="application-card-top"><span class="application-company-mark" aria-hidden="true">${escapeHtml(displayCompany(job).slice(0, 1).toUpperCase())}</span><span class="application-moved">Updated ${escapeHtml(relativeDate(movedAt))}</span></div>
+        <h3><button class="job-title-button" data-action="details">${escapeHtml(displayTitle(job))}</button></h3>
+        <p class="application-company">${escapeHtml(displayCompany(job))} · ${escapeHtml(decodeFeedText(job.location) || "Location not listed")}</p>
+        ${job.applicationNote ? `<p class="application-note-preview">${escapeHtml(descriptionPreview(job.applicationNote, 115))}</p>` : ""}
+        <div class="application-card-footer"><label class="visually-hidden" for="stage-${escapeHtml(job.id)}">Move ${escapeHtml(displayTitle(job))} to</label><select id="stage-${escapeHtml(job.id)}" class="application-stage-select" data-application-stage="${escapeHtml(job.id)}" aria-label="Move ${escapeHtml(displayTitle(job))} to another stage">${options}</select>${postingLink}</div>
+      </article>`;
+    }).join("");
+    return `<section class="application-column" data-stage="${stage.id}" aria-label="${stage.label} applications"><header><h3>${stage.label}</h3><span>${jobs.filter((job) => applicationStage(job) === stage.id).length}</span></header><div class="application-lane" data-drop-stage="${stage.id}">${cards || `<div class="application-lane-empty">${stage.id === "applied" ? "New applications land here." : "Drop an application here."}</div>`}</div></section>`;
+  }).join("");
+}
+
 function renderJob(job) {
   const match = state.matches[job.id] || { band: "possible", reasons: [], gaps: [] };
   const isSaved = job.status === "saved";
@@ -111,7 +146,9 @@ function render() {
   const bandOrder = { strong: 0, possible: 1, low: 2 };
   const visible = getVisibleJobs().sort((a, b) => (bandOrder[state.matches[a.id]?.band] ?? 1) - (bandOrder[state.matches[b.id]?.band] ?? 1) || (b.postedAt || b.firstSeenAt || "").localeCompare(a.postedAt || a.firstSeenAt || ""));
   const relevantNewCount = state.jobs.filter((job) => job.status === "new" && state.matches[job.id]?.band !== "low").length;
+  $("#application-nav-count").textContent = String(state.jobs.filter((job) => applicationStage(job)).length);
   $("#job-list").innerHTML = visible.map(renderJob).join("");
+  renderApplications();
   $("#empty-state").classList.toggle("hidden", visible.length > 0);
   $("#heading-count").textContent = String(visible.length);
   $("#result-count").textContent = `Showing ${visible.length} ${visible.length === 1 ? "opportunity" : "opportunities"}`;
@@ -138,7 +175,8 @@ function render() {
   $("#empty-state p").textContent = currentView === "saved" ? "Save a role from Discover to keep it here." : currentView === "applied" ? "Mark a role as applied from its details to track it here." : "Change the fit filter or search terms, or add a role you found elsewhere.";
   $("#hero").classList.toggle("hidden", currentView !== "discover");
   $(".stats-row").classList.toggle("hidden", currentView !== "discover");
-  $("#discover-view").classList.toggle("hidden", currentView === "sources");
+  $("#discover-view").classList.toggle("hidden", currentView !== "discover" && currentView !== "saved");
+  $("#applied-view").classList.toggle("hidden", currentView !== "applied");
   $("#sources-view").classList.toggle("hidden", currentView !== "sources");
   document.querySelectorAll(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.view === currentView));
   const lastRun = state.lastSyncAt ? `Checked ${relativeDate(state.lastSyncAt)}` : "Not searched yet";
@@ -177,7 +215,12 @@ function openProfile() {
 function showDetails(job) {
   const match = state.matches[job.id] || { reasons: [], gaps: [] };
   const bullets = [...match.reasons.map((text) => `<div class="evidence-item"><span>✓</span>${escapeHtml(text)}</div>`), ...match.gaps.map((text) => `<div class="evidence-item"><span>!</span>${escapeHtml(text)}</div>`)].join("");
-  $("#detail-content").innerHTML = `<div class="modal-head"><div><div class="section-kicker">${escapeHtml(job.sourceName || "JOB LISTING")}</div><h2>${escapeHtml(displayTitle(job))}</h2><p>${escapeHtml(displayCompany(job))} · ${escapeHtml(decodeFeedText(job.location) || "Location not listed")}</p></div><button type="button" class="icon-button close-modal" aria-label="Close">×</button></div><section class="detail-section"><h4>Why this may fit</h4><div class="evidence-list">${bullets || "Add target roles or skills to see profile overlap."}</div></section><section class="detail-section"><h4>Listing details</h4><p>${escapeHtml(decodeFeedText(job.description || "No description was provided."))}</p></section><div class="detail-actions"><button class="button button-outline" data-detail-action="draft">Prepare a message</button><button class="button button-outline" data-detail-action="applied">Mark applied</button><button class="button button-dark" data-detail-action="open">Open original posting ↗</button></div><section class="draft-panel hidden" id="draft-panel"><h4>Editable starter message</h4><textarea rows="7" aria-label="Editable application message"></textarea><p>Template only. Review every detail and edit it before use.</p></section>`;
+  const stage = applicationStage(job);
+  const stageOptions = applicationStages.map((item) => `<option value="${item.id}" ${item.id === stage ? "selected" : ""}>${item.label}</option>`).join("");
+  const tracking = stage ? `<section class="detail-section tracking-editor"><h4>Application tracking</h4><label class="field">Stage<select id="detail-application-stage">${stageOptions}</select></label><label class="field">Notes <span class="field-hint">Optional: contact, next step, or follow-up date</span><textarea id="detail-application-note" rows="3" maxlength="1200" placeholder="e.g. Recruiter emailed; follow up next Tuesday">${escapeHtml(job.applicationNote || "")}</textarea></label><button class="button button-outline" data-detail-action="save-tracking">Save tracking</button><span class="tracking-updated">Last moved ${escapeHtml(relativeDate(job.applicationStageUpdatedAt || job.appliedAt || job.updatedAt))}</span></section>` : "";
+  const markApplied = stage ? "" : `<button class="button button-outline" data-detail-action="applied">Mark applied</button>`;
+  const openPosting = job.url ? `<button class="button button-dark" data-detail-action="open">Open original posting ↗</button>` : "";
+  $("#detail-content").innerHTML = `<div class="modal-head"><div><div class="section-kicker">${escapeHtml(job.sourceName || "JOB LISTING")}</div><h2>${escapeHtml(displayTitle(job))}</h2><p>${escapeHtml(displayCompany(job))} · ${escapeHtml(decodeFeedText(job.location) || "Location not listed")}</p></div><button type="button" class="icon-button close-modal" aria-label="Close">×</button></div><section class="detail-section"><h4>Why this may fit</h4><div class="evidence-list">${bullets || "Add target roles or skills to see profile overlap."}</div></section><section class="detail-section"><h4>Listing details</h4><p>${escapeHtml(decodeFeedText(job.description || "No description was provided."))}</p></section>${tracking}<div class="detail-actions"><button class="button button-outline" data-detail-action="draft">Prepare a message</button>${markApplied}${openPosting}</div><section class="draft-panel hidden" id="draft-panel"><h4>Editable starter message</h4><textarea rows="7" aria-label="Editable application message"></textarea><p>Template only. Review every detail and edit it before use.</p></section>`;
   $("#detail-dialog").dataset.jobId = job.id;
   $("#detail-dialog").showModal();
 }
@@ -355,6 +398,26 @@ $("#job-form").addEventListener("submit", async (event) => {
   } catch (error) { toast(error.message); }
 });
 
+function showManualApplication() {
+  const form = $("#application-form");
+  form.reset();
+  form.elements.stage.value = "applied";
+  $("#application-dialog").showModal();
+}
+
+$("#application-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  try {
+    await api("/api/applications", { method: "POST", body: JSON.stringify({ title: form.elements.title.value, company: form.elements.company.value, location: form.elements.location.value, url: form.elements.url.value, applicationStage: form.elements.stage.value, applicationNote: form.elements.note.value }) });
+    $("#application-dialog").close();
+    form.reset();
+    currentView = "applied";
+    await refresh();
+    toast("Application added to your tracker.");
+  } catch (error) {toast(error.message);}
+});
+
 $("#board-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -364,13 +427,62 @@ $("#board-form").addEventListener("submit", async (event) => {
   } catch (error) { toast(error.message); }
 });
 
-document.addEventListener("change", (event) => { void handleSourceChange(event); });
+document.addEventListener("change", (event) => { void handleSourceChange(event); void handleApplicationStageChange(event); });
 
 async function handleSourceChange(event) {
   if (!event.target.matches("[data-source]")) {return;}
   try { await api(`/api/sources/${encodeURIComponent(event.target.dataset.source)}`, { method: "PATCH", body: JSON.stringify({ enabled: event.target.checked }) }); await refresh(); }
   catch (error) { toast(error.message); }
 }
+
+async function moveApplication(jobId, stage) {
+  try {
+    await api(`/api/jobs/${encodeURIComponent(jobId)}`, { method: "PATCH", body: JSON.stringify({ applicationStage: stage }) });
+    await refresh();
+    toast(`Moved to ${applicationStages.find((item) => item.id === stage)?.label || "another stage"}.`);
+  } catch (error) {toast(error.message);}
+}
+
+async function handleApplicationStageChange(event) {
+  const select = event.target.closest("[data-application-stage]");
+  if (!select) {return;}
+  await moveApplication(select.dataset.applicationStage, select.value);
+}
+
+document.addEventListener("dragstart", (event) => {
+  const card = event.target.closest(".application-card");
+  if (!card || event.target.closest("select,a,button")) {return;}
+  event.dataTransfer.effectAllowed = "move";
+  event.dataTransfer.setData("text/plain", card.dataset.applicationJob);
+  card.classList.add("is-dragging");
+});
+
+document.addEventListener("dragend", (event) => {
+  event.target.closest(".application-card")?.classList.remove("is-dragging");
+  document.querySelectorAll(".application-column.is-drop-target").forEach((column) => column.classList.remove("is-drop-target"));
+});
+
+document.addEventListener("dragover", (event) => {
+  const lane = event.target.closest("[data-drop-stage]");
+  if (!lane) {return;}
+  event.preventDefault();
+  lane.closest(".application-column")?.classList.add("is-drop-target");
+  event.dataTransfer.dropEffect = "move";
+});
+
+document.addEventListener("dragleave", (event) => {
+  const column = event.target.closest(".application-column");
+  if (column && !column.contains(event.relatedTarget)) {column.classList.remove("is-drop-target");}
+});
+
+document.addEventListener("drop", (event) => {
+  const lane = event.target.closest("[data-drop-stage]");
+  if (!lane) {return;}
+  event.preventDefault();
+  lane.closest(".application-column")?.classList.remove("is-drop-target");
+  const jobId = event.dataTransfer.getData("text/plain");
+  if (jobId) {void moveApplication(jobId, lane.dataset.dropStage);}
+});
 
 document.addEventListener("click", (event) => { void handleClick(event); });
 
@@ -399,8 +511,14 @@ async function handleClick(event) {
     if (detailAction.dataset.detailAction === "open") {window.open(job.url, "_blank", "noopener,noreferrer");}
     if (detailAction.dataset.detailAction === "applied") {
       try {
-        await api(`/api/jobs/${encodeURIComponent(job.id)}`, { method: "PATCH", body: JSON.stringify({ status: "applied" }) });
+        await api(`/api/jobs/${encodeURIComponent(job.id)}`, { method: "PATCH", body: JSON.stringify({ status: "applied", applicationStage: "applied" }) });
         $("#detail-dialog").close(); await refresh(); toast("Marked as applied.");
+      } catch (error) { toast(error.message); }
+    }
+    if (detailAction.dataset.detailAction === "save-tracking") {
+      try {
+        await api(`/api/jobs/${encodeURIComponent(job.id)}`, { method: "PATCH", body: JSON.stringify({ applicationStage: $("#detail-application-stage").value, applicationNote: $("#detail-application-note").value }) });
+        $("#detail-dialog").close(); await refresh(); toast("Application tracking saved.");
       } catch (error) { toast(error.message); }
     }
     if (detailAction.dataset.detailAction === "draft") {
@@ -415,6 +533,9 @@ async function handleClick(event) {
 $("#open-profile").addEventListener("click", openProfile);
 $("#open-preferences").addEventListener("click", openProfile);
 ["#empty-add", "#add-job-footer", "#source-add-job"].forEach((selector) => $(selector).addEventListener("click", () => $("#job-dialog").showModal()));
+$("#application-discover").addEventListener("click", () => {currentView = "discover"; render();});
+$("#add-application").addEventListener("click", showManualApplication);
+$("#empty-add-application").addEventListener("click", showManualApplication);
 $("#mobile-menu").addEventListener("click", () => document.querySelector(".sidebar").classList.toggle("open"));
 
 try {
