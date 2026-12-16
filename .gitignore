@@ -1,5 +1,6 @@
 node_modules/
 data/store.json
 data/store.json.tmp
+.clasp.json
 *.log
 .DS_Store

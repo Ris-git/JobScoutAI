@@ -41,7 +41,11 @@ Matching is a transparent keyword and rules heuristic, not an AI model or a prob
 | Greenhouse, Lever, Ashby | Public APIs configured per employer |
 | YC Work at a Startup, Wellfound | Add a listing URL manually; no official feed/API connector is configured |
 
-JobScout does not log into job boards, use undocumented endpoints, or submit applications. Gmail/WhatsApp digests and AI-generated application materials are not implemented.
+JobScout does not log into job boards, use undocumented endpoints, or submit applications. The local server does not provide Gmail/WhatsApp digests or AI-generated application materials.
+
+## Gmail and Calendar job tracking
+
+An optional Google Apps Script integration for your application-tracker spreadsheet lives in [`google-apps-script/`](google-apps-script/). It checks Gmail for replies from companies in the tracker, records application updates, adds only explicitly confirmed interviews or assessment deadlines to Calendar, and emails you alerts. It runs separately from the local JobScout server and starts in dry-run mode. Follow the setup guide in that folder; keep API keys and `.clasp.json` out of Git.
 
 ## Chrome autofill extension
 
